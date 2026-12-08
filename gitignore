@@ -1,0 +1,7 @@
+*.mer
+*.csv
+*.db
+*.db.tmp
+*.xlsx
+*.html
+*.log

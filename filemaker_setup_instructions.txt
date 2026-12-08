@@ -1,0 +1,152 @@
+FileMaker Export Script -- Setup Instructions
+=============================================
+Built inside Beth's FileMaker file, with Beth present. About 20-30 minutes.
+Do this AFTER running setup_beths_mac.sh, so ~/FarmExports exists and the
+watcher is running.
+
+
+WHAT THE SCRIPT DOES
+--------------------
+Exports 7 tables as FileMaker Merge files (.mer) into ~/FarmExports.
+Merge files carry Beth's field names in the first row; the ingest reads
+columns by those names, so column order doesn't matter.
+
+The 7 exports. File names must match (spaces are fine):
+
+    Layout (Beth's table)     Export file
+    ---------------------     -----------------------------
+    Crop Form                 Crop Form.mer
+    Seed Inventory Table      Seed Inventory Table.mer
+    Seed Shopping             Seed Shopping.mer
+    Seed Planning             Seed Planning.mer
+    Main Seeding Table        Main Seeding Table.mer
+    Harvest Detail            Harvest Detail.mer
+    Seeding Records Table     Seeding Records Table.mer
+
+The layout names above are the table names from Beth's Dec 2026 exports.
+Check the Layouts menu: if a layout is named differently, use her layout
+name in "Go to Layout" but keep the export file name as listed.
+
+
+STEP 1 -- CREATE THE SCRIPT
+---------------------------
+Scripts menu -> Script Workspace -> New Script -> name it "Export All Tables"
+
+First step, once:
+
+    Set Variable [ $dir ; Value: Substitute ( Get ( DesktopPath ) ; "/Desktop/" ; "/FarmExports/" ) ]
+
+  Get ( DesktopPath ) gives Beth's Desktop folder; this swaps it for
+  ~/FarmExports. Not ~/Documents: macOS blocks the background watcher from
+  reading Documents.
+
+Then, for EACH of the 7 tables, these three steps:
+
+    Go to Layout [ "Crop Form" ]
+    Show All Records
+    Export Records [ With dialog: Off ; "$dir & \"Crop Form.mer\"" ; Create folders: On ; Merge ]
+
+  - Show All Records matters: Export Records only exports the records
+    currently showing. Without it, if Beth had searched for something,
+    only those records would export.
+  - Output file: in "Specify Output File", type the path as a calculation:
+        $dir & "Crop Form.mer"
+    (one line per table, changing the file name). If FileMaker won't take a
+    calculation there, put it in a variable first:
+        Set Variable [ $file ; Value: $dir & "Crop Form.mer" ]
+    and enter $file as the output path.
+
+  NOT VERIFIED: how FileMaker spells this path (it may need "filemac:" in
+  front). Run the script once during setup and check that the 7 files
+  appear in ~/FarmExports. If they don't, try:
+        Set Variable [ $dir ; Value: "filemac:" & Substitute ( Get ( DesktopPath ) ; "/Desktop/" ; "/FarmExports/" ) ]
+
+End with:
+
+    Go to Layout [ original layout ]
+
+
+STEP 2 -- EXPORT SETTINGS (each of the 7 Export Records steps)
+--------------------------------------------------------------
+Click "Specify export order" and set:
+
+  File type:      Merge  (.mer)
+  Character set:  Unicode (UTF-8)
+
+Field export order -- this table's OWN fields only:
+  1. Click "Clear All" on the right side.
+  2. In the dropdown above the left field list, pick the table BY NAME
+     (e.g. "Crop Form"), not "Current Layout" / "Current Table". The
+     "Current ..." choice isn't saved in the script.
+  3. Click "Move All".
+  4. Check the right-hand list: no field should contain "::". A "::"
+     means a field from a linked table (e.g. "Harvest Detail::Units").
+     Remove any. Linked fields are what made the Dec 2026 Crop Form
+     export 101 columns wide with duplicate names.
+  5. Leave "Group by" unchecked.
+
+Calculation fields (names starting with "c", like cSumDistribHarv) should
+be included -- the ingest uses several of them.
+
+
+STEP 3 -- WHEN IT RUNS
+----------------------
+File -> File Options -> Script Triggers tab:
+
+  OnLastWindowClose -> "Export All Tables"   (recommended)
+
+This exports when Beth closes FileMaker, so the export includes everything
+she entered that day. The watcher picks it up within 15 minutes, even if
+the Mac sleeps first (it catches up when it wakes).
+
+Optional: also set OnFirstWindowOpen -> "Export All Tables", as a backup
+for days FileMaker quits without closing normally. A second export of
+unchanged data is harmless.
+
+Scheduled scripts need FileMaker Server, which Beth has decided not to use.
+
+
+STEP 4 -- TEST BEFORE LEAVING
+-----------------------------
+1. Run the script once: Scripts menu -> Export All Tables.
+2. In Terminal:
+       ls ~/FarmExports
+   All 7 .mer files should be there.
+3. Run the ingest directly, so you don't wait for the watcher:
+       python3 ~/Library/Application\ Support/EvergreenFarm/ingest_farm_db.py --export-dir ~/FarmExports --db ~/FarmExports/farm.db
+   It must end with "Done." Read any WARNING lines:
+     - "required field(s) missing" (stops the run): a field name differs
+       from the Dec 2026 exports. Fix the export order, or tell Julian
+       the new name.
+     - "not in export, left empty": an optional field was left out of
+       the export order. Usually means it was removed in step 2.4 by
+       mistake.
+     - "linked-table rows skipped": a "::" field is still in the export
+       order. Remove it.
+4. Leave the 7 files in ~/FarmExports. The watcher sees they're already
+   ingested and skips them until the next export.
+5. Check the watcher log a few minutes later:
+       tail -20 ~/FarmExports/farm_watcher.log
+
+Required fields (the ingest stops if any is missing):
+    Crop Form:             CropID#, CropName
+    Seed Inventory Table:  CropID#
+    Seed Shopping:         CropID#, VendorName
+    Seed Planning:         CropID#
+    Main Seeding Table:    CropID#, Date, Job
+    Harvest Detail:        CropID#, DateOrderHarvest, Units
+    Seeding Records Table: CropID#
+
+
+WHAT HAPPENS AFTER
+------------------
+1. Beth closes FileMaker -> script writes 7 .mer files to ~/FarmExports.
+2. Within 15 minutes, farm_watcher.py sees all 7, waits until they've
+   stopped changing, and runs the ingest.
+3. farm.db is rebuilt from scratch (the expenses table is carried over).
+4. The exports are copied to ~/FarmExports/.previous_export/ and deleted
+   from ~/FarmExports.
+5. If the ingest fails, farm.db is left unchanged, the exports stay put,
+   and the reason is in ~/FarmExports/farm_watcher.log.
+
+Beth doesn't have to do anything beyond using FileMaker as usual.
